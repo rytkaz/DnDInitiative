@@ -61,7 +61,18 @@ internal sealed class CampaignDatabase : IDbContextFactory<AppDbContext>
             AppDbContext db = CreateDbContext(path);
             await using (db.ConfigureAwait(false))
             {
-                await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+                // Migrating takes EF Core's migration lock, which SQLite can only do by writing a row
+                // to the database. That would change library.db every time a campaign opens, and show
+                // up as a modified file in a campaign kept in git. Reading which migrations are pending
+                // writes nothing, so the file is only touched when an upgrade is really needed.
+                IEnumerable<string> pending = await db.Database
+                    .GetPendingMigrationsAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (pending.Any())
+                {
+                    await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         catch (SqliteException exception)
